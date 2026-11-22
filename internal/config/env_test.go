@@ -290,12 +290,13 @@ func TestTransferLimits(t *testing.T) {
 	if d, u := TransferLimits(false); d != 1 || u != 1 {
 		t.Errorf("como la app: esperado 1/1, obtenido %d/%d", d, u)
 	}
-	if d, u := TransferLimits(true); d != 4 || u != 2 {
-		t.Errorf("modo web: esperado 4/2, obtenido %d/%d", d, u)
+	// Descargas sin límite (0) en su propio carril.
+	if d, u := TransferLimits(true); d != 0 || u != 2 {
+		t.Errorf("modo web: esperado 0/2 (descargas sin límite), obtenido %d/%d", d, u)
 	}
 	t.Setenv("SAPI_OFFICIAL_CLIENT", "false")
-	if d, u := TransferLimits(false); d != 4 || u != 2 {
-		t.Errorf("SAPI_OFFICIAL_CLIENT=false: esperado 4/2, obtenido %d/%d", d, u)
+	if d, u := TransferLimits(false); d != 0 || u != 2 {
+		t.Errorf("SAPI_OFFICIAL_CLIENT=false: esperado 0/2, obtenido %d/%d", d, u)
 	}
 	t.Setenv("SAPI_OFFICIAL_CLIENT", "")
 	t.Setenv("WEBDAV_MAX_DOWNLOADS", "6")

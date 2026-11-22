@@ -75,7 +75,8 @@ func WebSessionEnabled() bool {
 // mientras sube (medido el 19/11/2026: 3 × 1 GB por una sola conexión con
 // upload.*, y la bajada pendiente, después).
 func TransferLimits(webMode bool) (downloads, uploads int) {
-	downloads, uploads = 4, 2
+	// Descargas: 0 = sin límite (por defecto en modo web).
+	downloads, uploads = 0, 2
 	if !webMode && OfficialClient() {
 		downloads, uploads = 1, 1
 	}

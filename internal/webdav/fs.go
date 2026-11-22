@@ -53,18 +53,20 @@ var ErrUploadUnsupported = errors.New("O2 Cloud does not support this file type/
 // que se puede abrir más. Debe llamarse al arrancar, antes de servir peticiones.
 func SetTransferLimits(downloads, maxUploads int) {
 	uploads := maxUploads
-	if downloads < 1 {
-		downloads = 1
-	}
 	if uploads < 1 {
 		uploads = 1
 	}
-	downloadSem = make(chan struct{}, downloads)
+	// Descargas: sin límite salvo que se pida (WEBDAV_MAX_DOWNLOADS) y nunca en el
+	// tope conjunto, que queda solo para las subidas: una copia masiva no puede
+	// retrasar una reproducción.
+	if downloads < 1 {
+		downloadSem = nil
+	} else {
+		downloadSem = make(chan struct{}, downloads)
+	}
 	uploadGateSet(uploads)
 	uploadBufferSem = make(chan struct{}, uploads)
-	// El tope conjunto ya no frena a unas con otras: una subida masiva no debe
-	// impedir la reproducción.
-	globalTransferSem = make(chan struct{}, downloads+uploads)
+	globalTransferSem = make(chan struct{}, uploads)
 }
 
 // rejectUnsupported marca la subida para responder 415: O2 no admite el archivo con
@@ -3456,12 +3458,10 @@ func (r *WebDAVFileReader) Read(p []byte) (n int, err error) {
 		} else {
 			logger.Log("[WebDAV] ⬇ Descargando: '%s' (%.2f MB) desde Movistar Cloud...", logName(r.path), sizeMB)
 		}
-		downloadSem <- struct{}{}
-		globalTransferSem <- struct{}{}
+		acquireDownload()
 		rawStream, err := r.mfs.client.DownloadFileStreamRange(r.item, pos)
 		if err != nil {
-			<-globalTransferSem
-			<-downloadSem
+			releaseDownload()
 			return 0, err
 		}
 		semStream := &semaphoreReleaseReader{stream: rawStream}
@@ -3578,8 +3578,20 @@ func (s *semaphoreReleaseReader) release() {
 	defer s.mu.Unlock()
 	if !s.released {
 		s.released = true
-		<-globalTransferSem
-		<-downloadSem
+		releaseDownload()
+	}
+}
+
+// acquireDownload/releaseDownload: turno de descarga solo si hay límite configurado.
+func acquireDownload() {
+	if sem := downloadSem; sem != nil {
+		sem <- struct{}{}
+	}
+}
+
+func releaseDownload() {
+	if sem := downloadSem; sem != nil {
+		<-sem
 	}
 }
 

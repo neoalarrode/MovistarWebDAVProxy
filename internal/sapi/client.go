@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"movistar-webdav-proxy/internal/carril"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -1062,7 +1063,11 @@ func (c *Client) DoRequest(req *http.Request) (*http.Response, error) {
 	// peticiones para seguir enviando. Las subidas tienen su propio límite (uploadSem)
 	// y su propio freno del cortafuegos; la app oficial también sigue con su latido y
 	// sus consultas a la API mientras sube.
-	if freno == &c.wafUpload {
+	// Las descargas (URL de descarga y lectura del archivo) van por su propio
+	// carril: sin turno de la API ni ritmo compartido con subidas y escaneos.
+	if carril.EsDescarga(req.Context()) {
+		// sin límite
+	} else if freno == &c.wafUpload {
 		c.paceRequest()
 	} else {
 		c.acquireSlot()
@@ -1635,7 +1640,12 @@ func (c *Client) ListAllMediaInFolder(folderID int64) ([]MediaItem, error) {
 // descarga. Devuelve (nil, nil) si SAPI responde correctamente pero todavía no lo
 // conoce (p. ej. justo después de subirlo, mientras se indexa).
 func (c *Client) GetMediaByID(mediaID string) (*MediaItem, error) {
-	items, err := c.getMediaByIDs([]string{mediaID})
+	return c.getMediaByIDCtx(context.Background(), mediaID)
+}
+
+// getMediaByIDCtx es GetMediaByID con contexto (para el carril de descargas).
+func (c *Client) getMediaByIDCtx(ctx context.Context, mediaID string) (*MediaItem, error) {
+	items, err := c.getMediaByIDsCtx(ctx, []string{mediaID})
 	if err != nil {
 		c.urlLookupFailed.Store(mediaID, time.Now())
 		return nil, err
@@ -1678,6 +1688,10 @@ func (c *Client) RenewDownloadURLs(ids []string) error {
 // getMediaByIDs consulta varios archivos en una sola llamada (la web pide así las
 // URL de descarga).
 func (c *Client) getMediaByIDs(ids []string) ([]MediaItem, error) {
+	return c.getMediaByIDsCtx(context.Background(), ids)
+}
+
+func (c *Client) getMediaByIDsCtx(ctx context.Context, ids []string) ([]MediaItem, error) {
 	u := fmt.Sprintf("%s/media?action=get&origin=omh,dropbox", c.baseURL)
 	payload := map[string]interface{}{
 		"data": map[string]interface{}{
@@ -1686,7 +1700,7 @@ func (c *Client) getMediaByIDs(ids []string) ([]MediaItem, error) {
 		},
 	}
 	bodyBytes, _ := json.Marshal(payload)
-	req, err := http.NewRequest("POST", u, bytes.NewReader(bodyBytes))
+	req, err := http.NewRequestWithContext(ctx, "POST", u, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, err
 	}
@@ -2687,7 +2701,7 @@ func (c *Client) DownloadFileStreamRange(item MediaItem, offset int64) (io.ReadC
 	if u, ok := c.FreshDownloadURL(item.ID); ok {
 		item.URL = u
 	} else if !c.urlLookupFailedRecently(item.ID) {
-		if fresh, ferr := c.GetMediaByID(item.ID); ferr == nil && fresh != nil && fresh.URL != "" {
+		if fresh, ferr := c.getMediaByIDCtx(carril.Descarga(context.Background()), item.ID); ferr == nil && fresh != nil && fresh.URL != "" {
 			item.URL = fresh.URL
 		}
 	}
@@ -2698,7 +2712,7 @@ func (c *Client) DownloadFileStreamRange(item MediaItem, offset int64) (io.ReadC
 	if errors.Is(err, ErrWAFBlocked) {
 		return nil, err
 	}
-	fresh, ferr := c.GetMediaByID(item.ID)
+	fresh, ferr := c.getMediaByIDCtx(carril.Descarga(context.Background()), item.ID)
 	if ferr != nil || fresh == nil || fresh.URL == "" || fresh.URL == item.URL {
 		if listed != "" && listed != item.URL {
 			logger.Log("[SAPI] 🔄 Descarga de '%s' (byte %d) fallida con la URL pedida (%v); se prueba la del listado.", item.Name, offset, err)
@@ -2769,7 +2783,7 @@ func (c *Client) downloadRange(item MediaItem, offset int64) (io.ReadCloser, err
 		}
 	}
 
-	req, err := http.NewRequest("GET", dlURL, nil)
+	req, err := http.NewRequestWithContext(carril.Descarga(context.Background()), "GET", dlURL, nil)
 	if err != nil {
 		return nil, err
 	}

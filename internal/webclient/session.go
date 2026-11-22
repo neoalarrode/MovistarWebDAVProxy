@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"movistar-webdav-proxy/internal/carril"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -240,12 +241,15 @@ func (s *Session) tab() (context.Context, error) {
 // Do ejecuta una llamada a SAPI desde la pestaña de la web. path es la ruta
 // (p. ej. "/sapi/media?action=get"); body es nil para peticiones sin cuerpo.
 func (s *Session) Do(ctx context.Context, method, path string, body []byte, contentType string) (*Response, error) {
-	select {
-	case s.calls <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	// Las descargas no esperan turno: no se mezclan con subidas ni escaneos.
+	if !carril.EsDescarga(ctx) {
+		select {
+		case s.calls <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		defer func() { <-s.calls }()
 	}
-	defer func() { <-s.calls }()
 	s.renewMu.RLock()
 	defer s.renewMu.RUnlock()
 

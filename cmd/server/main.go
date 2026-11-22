@@ -182,7 +182,11 @@ func main() {
 		// que dejar sitio a cada transferencia para que una subida no frene las lecturas.
 		client.SetMaxConcurrentRequests(maxDown + maxUp + 2)
 	}
-	logger.Log("[WebDAV] 🚦 Transferencias simultáneas: %d descargas, %d subidas", maxDown, maxUp)
+	if maxDown > 0 {
+		logger.Log("[WebDAV] 🚦 Transferencias simultáneas: %d descargas, %d subidas", maxDown, maxUp)
+	} else {
+		logger.Log("[WebDAV] 🚦 Transferencias simultáneas: descargas sin límite (carril propio), %d subidas", maxUp)
+	}
 
 	// 1. Servidor WebDAV (sin ReadTimeout/WriteTimeout globales para no cortar transferencias grandes)
 	webdavServer := webdav.NewServerWithAuth(client, davAuth, metaStore)
